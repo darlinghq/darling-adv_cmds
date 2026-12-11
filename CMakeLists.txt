@@ -141,17 +141,30 @@ add_darling_executable(lsvfs
 )
 
 #
-# mklocale
+# localedef and genwrap
 #
-
-add_darling_executable(mklocale
-	gen/mklocale/lex.yy.c
-	gen/mklocale/mklocale_vers.c
-	gen/mklocale/y.tab.c
-)
-target_include_directories(mklocale PRIVATE
-	mklocale
-)
+# adv_cmds-237 removed colldef and mklocale and added localedef (which uses the
+# private libc headers in localedef/libc) and genwrap. Both still have to be
+# ported; the localedef man page below is installed either way, like colldef's
+# used to be.
+#
+#add_darling_executable(localedef
+#	localedef/charmap.c
+#	localedef/collate.c
+#	localedef/ctype.c
+#	localedef/localedef.c
+#	localedef/messages.c
+#	localedef/monetary.c
+#	localedef/numeric.c
+#	localedef/time.c
+#	localedef/wide.c
+#	localedef/scanner.c
+#	localedef/parser.y
+#)
+#target_include_directories(localedef PRIVATE
+#	localedef
+#	localedef/libc
+#)
 
 #
 # tabs
@@ -205,7 +218,6 @@ install(
 		last
 		locale
 		lsvfs
-		mklocale
 		tabs
 		tty
 		whois
@@ -221,14 +233,12 @@ install(
 
 set(man1
 	cap_mkdb/cap_mkdb.1
-	colldef/colldef.1
 	finger/finger.1
 	gencat/gencat.1
 	last/last.1
 	locale/locale.1
 	localedef/localedef.1
 	lsvfs/lsvfs.1
-	mklocale/mklocale.1
 	pkill/pkill.1
 	ps/ps.1
 	stty/stty.1

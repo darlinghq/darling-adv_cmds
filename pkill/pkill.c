@@ -1,6 +1,8 @@
 /*	$NetBSD: pkill.c,v 1.16 2005/10/10 22:13:20 kleink Exp $	*/
 
 /*-
+ * SPDX-License-Identifier: BSD-2-Clause-NetBSD
+ *
  * Copyright (c) 2002 The NetBSD Foundation, Inc.
  * Copyright (c) 2005 Pawel Jakub Dawidek <pjd@FreeBSD.org>
  * All rights reserved.
@@ -31,7 +33,7 @@
  */
 
 #include <sys/cdefs.h>
-__FBSDID("$FreeBSD: src/bin/pkill/pkill.c,v 1.12 2011/02/04 16:40:50 jilles Exp $");
+__FBSDID("$FreeBSD$");
 
 #include <sys/types.h>
 #include <sys/param.h>
@@ -43,6 +45,7 @@ __FBSDID("$FreeBSD: src/bin/pkill/pkill.c,v 1.12 2011/02/04 16:40:50 jilles Exp 
 #include <sys/user.h>
 
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -61,6 +64,9 @@ __FBSDID("$FreeBSD: src/bin/pkill/pkill.c,v 1.12 2011/02/04 16:40:50 jilles Exp 
 #include <grp.h>
 #include <errno.h>
 #include <locale.h>
+#ifndef __APPLE__
+#include <jail.h>
+#endif
 
 #ifdef __APPLE__
 #include <xpc/xpc.h>
@@ -84,7 +90,7 @@ __FBSDID("$FreeBSD: src/bin/pkill/pkill.c,v 1.12 2011/02/04 16:40:50 jilles Exp 
 #else
 /* Ignore system-processes (if '-S' flag is not specified) and myself. */
 #define	PSKIP(kp)	((kp)->ki_pid == mypid ||			\
-			 (!kthreads && ((kp)->ki_flag & P_KTHREAD) != 0))
+			 (!kthreads && ((kp)->ki_flag & P_KPROC) != 0))
 #endif
 
 enum listtype {
@@ -94,14 +100,16 @@ enum listtype {
 	LT_TTY,
 	LT_PGRP,
 #ifndef __APPLE__
-	LT_JID,
+	LT_JAIL,
+	LT_SID,
+	LT_CLASS
 #endif
-	LT_SID
 };
 
 struct list {
 	SLIST_ENTRY(list) li_chain;
 	long	li_number;
+	char	*li_name;
 };
 
 SLIST_HEAD(listhead, list);
@@ -142,6 +150,7 @@ static struct listhead tdevlist = SLIST_HEAD_INITIALIZER(tdevlist);
 #ifndef __APPLE__
 static struct listhead sidlist = SLIST_HEAD_INITIALIZER(sidlist);
 static struct listhead jidlist = SLIST_HEAD_INITIALIZER(jidlist);
+static struct listhead classlist = SLIST_HEAD_INITIALIZER(classlist);
 #endif
 
 static void	usage(void) __attribute__((__noreturn__));
@@ -196,12 +205,13 @@ int
 main(int argc, char **argv)
 {
 #ifdef __APPLE__
-	char buf[_POSIX2_LINE_MAX], *bufp, *mstr, *p, *q, *pidfile;
+	char *buf, *bufp, *mstr, *p, *q, *pidfile;
 	xpc_object_t pargv;
 #else
-	char buf[_POSIX2_LINE_MAX], *mstr, **pargv, *p, *q, *pidfile;
+	char *buf, *mstr, **pargv, *p, *q, *pidfile;
 	const char *execf, *coref;
 #endif
+	size_t bufsz;
 	int ancestors, debug_opt, did_action;
 	int i, ch, bestidx, rv, criteria, pidfromfile, pidfilelock;
 #ifdef __APPLE__
@@ -254,6 +264,7 @@ main(int argc, char **argv)
 		}
 	}
 
+	buf = NULL;
 	ancestors = 0;
 	criteria = 0;
 	debug_opt = 0;
@@ -266,9 +277,9 @@ main(int argc, char **argv)
 #endif
 
 #ifdef __APPLE__
-	while ((ch = getopt(argc, argv, "DF:G:ILP:U:ad:fg:ilnoqt:u:vx")) != -1)
+	while ((ch = getopt(argc, argv, "DF:G:ILP:U:ac:d:fg:ilnoqt:u:vx")) != -1)
 #else
-	while ((ch = getopt(argc, argv, "DF:G:ILM:N:P:SU:ad:fg:ij:lnoqs:t:u:vx")) != -1)
+	while ((ch = getopt(argc, argv, "DF:G:ILM:N:P:SU:ac:d:fg:ij:lnoqs:t:u:vx")) != -1)
 #endif
 		switch (ch) {
 		case 'D':
@@ -316,6 +327,12 @@ main(int argc, char **argv)
 		case 'a':
 			ancestors++;
 			break;
+#ifndef __APPLE__
+		case 'c':
+			makelist(&classlist, LT_CLASS, optarg);
+			criteria = 1;
+			break;
+#endif
 		case 'd':
 			if (!pgrep)
 				usage();
@@ -333,7 +350,7 @@ main(int argc, char **argv)
 			break;
 #ifndef __APPLE__
 		case 'j':
-			makelist(&jidlist, LT_JID, optarg);
+			makelist(&jidlist, LT_JAIL, optarg);
 			criteria = 1;
 			break;
 #endif
@@ -398,6 +415,30 @@ main(int argc, char **argv)
 
 	mypid = getpid();
 
+	/*
+	 * If we're not matching args, we only need a buffer large enough to
+	 * hold some relatively short error strings.  Otherwise, we have to
+	 * assume we'll need up to ARG_MAX bytes for arguments.
+	 */
+	bufsz = _POSIX2_LINE_MAX;
+	if (matchargs) {
+		long arg_max;
+
+		arg_max = sysconf(_SC_ARG_MAX);
+		if (arg_max == -1)
+			arg_max = ARG_MAX;
+
+		/*
+		 * The absolute worst case scenario is ARG_MAX single-byte
+		 * arguments which we'll then separate with spaces and NUL
+		 * terminate.
+		 */
+		bufsz = (arg_max * 2) + 1;
+	}
+	buf = malloc(bufsz);
+	if (buf == NULL)
+		err(STATUS_ERROR, "calloc");
+
 #ifdef __APPLE__
 	plist = copy_process_info();
 	if (plist == NULL) {
@@ -416,7 +457,10 @@ main(int argc, char **argv)
 	 * Use KERN_PROC_PROC instead of KERN_PROC_ALL, since we
 	 * just want processes and not individual kernel threads.
 	 */
-	plist = kvm_getprocs(kd, KERN_PROC_PROC, 0, &nproc);
+	if (pidfromfile >= 0)
+		plist = kvm_getprocs(kd, KERN_PROC_PID, pidfromfile, &nproc);
+	else
+		plist = kvm_getprocs(kd, KERN_PROC_PROC, 0, &nproc);
 	if (plist == NULL) {
 		errx(STATUS_ERROR, "Cannot get process list (%s)",
 		    kvm_geterr(kd));
@@ -438,7 +482,7 @@ main(int argc, char **argv)
 	 */
 	for (; *argv != NULL; argv++) {
 		if ((rv = regcomp(&reg, *argv, cflags)) != 0) {
-			regerror(rv, &reg, buf, sizeof(buf));
+			regerror(rv, &reg, buf, bufsz);
 			errx(STATUS_BADUSAGE,
 			    "Cannot compile regular expression `%s' (%s)",
 			    *argv, buf);
@@ -467,14 +511,14 @@ main(int argc, char **argv)
 			if (matchargs &&
 			    (pargv = sysmon_row_get_value(kp, SYSMON_ATTR_PROC_ARGUMENTS)) != NULL) {
 				jsz = 0;
-				os_assert(sizeof(buf) == _POSIX2_LINE_MAX);
+				os_assert(bufsz >= _POSIX2_LINE_MAX);
 				bufp = buf;
 				xpc_array_apply(pargv, ^(size_t index, xpc_object_t value) {
-					if (jsz >= _POSIX2_LINE_MAX) {
+					if (jsz >= bufsz) {
 						return (bool)false;
 					}
 					jsz += snprintf(bufp + jsz,
-					    _POSIX2_LINE_MAX - jsz,
+					    bufsz - jsz,
 					    index < xpc_array_get_count(pargv) - 1 ? "%s " : "%s",
 					    xpc_string_get_string_ptr(value));
 					return (bool)true;
@@ -483,9 +527,9 @@ main(int argc, char **argv)
 			if (matchargs &&
 			    (pargv = kvm_getargv(kd, kp, 0)) != NULL) {
 				jsz = 0;
-				while (jsz < sizeof(buf) && *pargv != NULL) {
+				while (jsz < bufsz && *pargv != NULL) {
 					jsz += snprintf(buf + jsz,
-					    sizeof(buf) - jsz,
+					    bufsz - jsz,
 					    pargv[1] != NULL ? "%s " : "%s",
 					    pargv[0]);
 					pargv++;
@@ -537,7 +581,7 @@ main(int argc, char **argv)
 				} else
 					selected[i] = 1;
 			} else if (rv != REG_NOMATCH) {
-				regerror(rv, &reg, buf, sizeof(buf));
+				regerror(rv, &reg, buf, bufsz);
 				errx(STATUS_ERROR,
 				    "Regular expression evaluation error (%s)",
 				    buf);
@@ -679,6 +723,19 @@ main(int argc, char **argv)
 			selected[i] = 0;
 			continue;
 		}
+
+		SLIST_FOREACH(li, &classlist, li_chain) {
+			/*
+			 * We skip P_SYSTEM processes to match ps(1) output.
+			 */
+			if ((kp->ki_flag & P_SYSTEM) == 0 &&
+			    strcmp(kp->ki_loginclass, li->li_name) == 0)
+				break;
+		}
+		if (SLIST_FIRST(&classlist) != NULL && li == NULL) {
+			selected[i] = 0;
+			continue;
+		}
 #endif /* !__APPLE__ */
 
 		if (argc == 0)
@@ -794,10 +851,13 @@ main(int argc, char **argv)
 			continue;
 		rv |= (*action)(kp);
 	}
+	if (rv && pgrep && !quiet)
+		putchar('\n');
 	if (!did_action && !pgrep && longfmt)
 		fprintf(stderr,
 		    "No matching processes belonging to you were found\n");
 
+	free(buf);
 	exit(rv ? STATUS_MATCH : STATUS_NOMATCH);
 }
 
@@ -818,13 +878,14 @@ usage(void)
 	fprintf(stderr,
 #ifdef __APPLE__
 		"usage: %s %s [-F pidfile] [-G gid]\n"
-		"             [-P ppid] [-U uid] [-g pgrp]\n"
+		"             [-P ppid] [-U uid] [-g pgrp] [-t tty] [-u euid]\n"
+		"             pattern ...\n",
 #else
 		"usage: %s %s [-F pidfile] [-G gid] [-M core] [-N system]\n"
-		"             [-P ppid] [-U uid] [-g pgrp] [-j jid] [-s sid]\n"
+		"             [-P ppid] [-U uid] [-c class] [-g pgrp] [-j jail]\n"
+		"             [-s sid] [-t tty] [-u euid] pattern ...\n",
 #endif
-		"             [-t tty] [-u euid] pattern ...\n", getprogname(),
-		ustr);
+		getprogname(), ustr);
 
 	exit(STATUS_BADUSAGE);
 }
@@ -934,10 +995,12 @@ grepact(const sysmon_row_t kp)
 grepact(const struct kinfo_proc *kp)
 #endif
 {
+	static bool first = true;
 
-	show_process(kp);
-	if (!quiet)
+	if (!quiet && !first)
 		printf("%s", delim);
+	show_process(kp);
+	first = false;
 	return (1);
 }
 
@@ -966,8 +1029,15 @@ makelist(struct listhead *head, enum listtype type, char *src)
 		SLIST_INSERT_HEAD(head, li, li_chain);
 		empty = 0;
 
+#ifdef __APPLE__
 		li->li_number = (uid_t)strtol(sp, &ep, 0);
 		if (*ep == '\0') {
+#else
+		if (type != LT_CLASS)
+			li->li_number = (uid_t)strtol(sp, &ep, 0);
+
+		if (type != LT_CLASS && *ep == '\0') {
+#endif
 			switch (type) {
 			case LT_PGRP:
 				if (li->li_number == 0)
@@ -978,7 +1048,7 @@ makelist(struct listhead *head, enum listtype type, char *src)
 				if (li->li_number == 0)
 					li->li_number = getsid(mypid);
 				break;
-			case LT_JID:
+			case LT_JAIL:
 				if (li->li_number < 0)
 					errx(STATUS_BADUSAGE,
 					     "Negative jail ID `%s'", sp);
@@ -1046,14 +1116,25 @@ foundtty:		if ((st.st_mode & S_IFCHR) == 0)
 			li->li_number = st.st_rdev;
 			break;
 #ifndef __APPLE__
-		case LT_JID:
+		case LT_JAIL: {
+			int jid;
+
 			if (strcmp(sp, "none") == 0)
 				li->li_number = 0;
 			else if (strcmp(sp, "any") == 0)
 				li->li_number = -1;
+			else if ((jid = jail_getid(sp)) != -1)
+				li->li_number = jid;
 			else if (*ep != '\0')
 				errx(STATUS_BADUSAGE,
-				     "Invalid jail ID `%s'", sp);
+				     "Invalid jail ID or name `%s'", sp);
+			break;
+		}
+		case LT_CLASS:
+			li->li_number = -1;
+			li->li_name = strdup(sp);
+			if (li->li_name == NULL)
+				err(STATUS_ERROR, "Cannot allocate memory");
 			break;
 #endif /* !__APPLE__ */
 		default:

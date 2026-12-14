@@ -48,6 +48,12 @@ add_darling_executable(ps
 	ps/tasks.c
 )
 
+# ps/print.c prints the persona of a process, so it includes
+# <System/sys/persona.h> (struct kpersona_info, PERSONA_INFO_V1), whose contents
+# are behind #ifdef PRIVATE: Apple builds its tools against the internal SDK,
+# where PRIVATE is defined.
+target_compile_definitions(ps PRIVATE PRIVATE=1)
+
 #
 # stty
 #
@@ -116,10 +122,13 @@ add_darling_executable(gencat
 #
 # last
 #
-
-add_darling_executable(last
-	last/last.c
-)
+# last.c is written against libxo (xo_emit, xo_err, ...), which is not in
+# Darling yet, so the target is disabled for now, like colldef, localedef and
+# pkill above.
+#
+#add_darling_executable(last
+#	last/last.c
+#)
 
 #
 # locale

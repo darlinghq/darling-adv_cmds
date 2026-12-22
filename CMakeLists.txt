@@ -122,13 +122,13 @@ add_darling_executable(gencat
 #
 # last
 #
-# last.c is written against libxo (xo_emit, xo_err, ...), which is not in
-# Darling yet, so the target is disabled for now, like colldef, localedef and
-# pkill above.
+# last.c and last.1 are the previous release: the newer ones need libxo,
+# which is not in Darling yet.
 #
-#add_darling_executable(last
-#	last/last.c
-#)
+
+add_darling_executable(last
+	last/last.c
+)
 
 #
 # locale
@@ -150,12 +150,26 @@ add_darling_executable(lsvfs
 )
 
 #
+# mklocale
+#
+# kept from the previous release
+#
+
+add_darling_executable(mklocale
+	gen/mklocale/lex.yy.c
+	gen/mklocale/mklocale_vers.c
+	gen/mklocale/y.tab.c
+)
+target_include_directories(mklocale PRIVATE
+	mklocale
+)
+
+#
 # localedef and genwrap
 #
 # adv_cmds-237 removed colldef and mklocale and added localedef (which uses the
 # private libc headers in localedef/libc) and genwrap. Both still have to be
-# ported; the localedef man page below is installed either way, like colldef's
-# used to be.
+# ported.
 #
 #add_darling_executable(localedef
 #	localedef/charmap.c
@@ -227,6 +241,7 @@ install(
 		last
 		locale
 		lsvfs
+		mklocale
 		tabs
 		tty
 		whois
@@ -246,8 +261,8 @@ set(man1
 	gencat/gencat.1
 	last/last.1
 	locale/locale.1
-	localedef/localedef.1
 	lsvfs/lsvfs.1
+	mklocale/mklocale.1
 	pkill/pkill.1
 	ps/ps.1
 	stty/stty.1

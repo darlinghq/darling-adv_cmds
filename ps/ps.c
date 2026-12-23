@@ -682,7 +682,7 @@ main(int argc, char *argv[])
 				if ((kp->kp_eproc.e_tdev == NODEV ||
 				    (kp->kp_proc.p_flag & P_CONTROLT) == 0))
 					continue;
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(DARLING) /* the terminal may be a host one without a node in the prefix */
 				/* rdar://problem/86332769 */
 				if (devname(kp->kp_eproc.e_tdev, S_IFCHR) ==
 				    NULL)

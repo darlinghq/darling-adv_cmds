@@ -48,6 +48,12 @@ add_darling_executable(ps
 	ps/tasks.c
 )
 
+# ps/print.c prints the persona of a process, so it includes
+# <System/sys/persona.h> (struct kpersona_info, PERSONA_INFO_V1), whose contents
+# are behind #ifdef PRIVATE: Apple builds its tools against the internal SDK,
+# where PRIVATE is defined.
+target_compile_definitions(ps PRIVATE PRIVATE=1)
+
 #
 # stty
 #
@@ -116,6 +122,9 @@ add_darling_executable(gencat
 #
 # last
 #
+# last.c and last.1 are the previous release: the newer ones need libxo,
+# which is not in Darling yet.
+#
 
 add_darling_executable(last
 	last/last.c
@@ -143,6 +152,8 @@ add_darling_executable(lsvfs
 #
 # mklocale
 #
+# kept from the previous release
+#
 
 add_darling_executable(mklocale
 	gen/mklocale/lex.yy.c
@@ -152,6 +163,31 @@ add_darling_executable(mklocale
 target_include_directories(mklocale PRIVATE
 	mklocale
 )
+
+#
+# localedef and genwrap
+#
+# adv_cmds-237 removed colldef and mklocale and added localedef (which uses the
+# private libc headers in localedef/libc) and genwrap. Both still have to be
+# ported.
+#
+#add_darling_executable(localedef
+#	localedef/charmap.c
+#	localedef/collate.c
+#	localedef/ctype.c
+#	localedef/localedef.c
+#	localedef/messages.c
+#	localedef/monetary.c
+#	localedef/numeric.c
+#	localedef/time.c
+#	localedef/wide.c
+#	localedef/scanner.c
+#	localedef/parser.y
+#)
+#target_include_directories(localedef PRIVATE
+#	localedef
+#	localedef/libc
+#)
 
 #
 # tabs
@@ -221,12 +257,10 @@ install(
 
 set(man1
 	cap_mkdb/cap_mkdb.1
-	colldef/colldef.1
 	finger/finger.1
 	gencat/gencat.1
 	last/last.1
 	locale/locale.1
-	localedef/localedef.1
 	lsvfs/lsvfs.1
 	mklocale/mklocale.1
 	pkill/pkill.1

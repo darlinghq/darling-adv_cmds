@@ -52,7 +52,9 @@ add_darling_executable(ps
 # <System/sys/persona.h> (struct kpersona_info, PERSONA_INFO_V1), whose contents
 # are behind #ifdef PRIVATE: Apple builds its tools against the internal SDK,
 # where PRIVATE is defined.
-target_compile_definitions(ps PRIVATE PRIVATE=1)
+# PS_ENTITLED is what Apple's project sets: without it, ps has no time and
+# memory columns.
+target_compile_definitions(ps PRIVATE PRIVATE=1 PS_ENTITLED=1)
 
 #
 # stty
